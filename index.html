@@ -1,0 +1,519 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Zip Puzzle Clone</title>
+    <style>
+        :root {
+            --bg-color: #1a2222;
+            --grid-bg: #222f2f;
+            --grid-border: #334444;
+            --path-color: #6bc0a1;
+            --wall-color: #7b9a9a;
+            --text-main: #ffffff;
+            --node-bg: #151e1e;
+        }
+
+        * {
+            box-sizing: border-box;
+            user-select: none;
+            -webkit-user-select: none;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+        }
+
+        body {
+            margin: 0;
+            padding: 0;
+            background-color: var(--bg-color);
+            color: var(--text-main);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            overflow: hidden;
+        }
+
+        /* UI Controls Panel */
+        .controls-panel {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            width: 100%;
+            max-width: 500px;
+            padding: 10px 20px;
+            margin-bottom: 10px;
+        }
+
+        .timer {
+            font-size: 1.5rem;
+            font-weight: 600;
+            font-variant-numeric: tabular-nums;
+            color: var(--path-color);
+        }
+
+        .btn-group button {
+            background: #2a3a3a;
+            color: var(--text-main);
+            border: none;
+            padding: 8px 16px;
+            margin-left: 8px;
+            border-radius: 6px;
+            font-size: 1rem;
+            font-weight: 600;
+            cursor: pointer;
+            transition: background 0.2s;
+        }
+
+        .btn-group button:hover {
+            background: #374b4b;
+        }
+
+        /* Game Board Layout */
+        #game-wrapper {
+            position: relative;
+            width: 90vw;
+            max-width: 500px;
+            aspect-ratio: 1 / 1;
+            background-color: var(--grid-bg);
+            border: 2px solid var(--grid-border);
+            border-radius: 8px;
+            overflow: hidden;
+            touch-action: none; /* Critical for mobile: disables scrolling while drawing */
+        }
+
+        .grid-layer {
+            position: absolute;
+            top: 0; left: 0; width: 100%; height: 100%;
+        }
+
+        /* Background Cells */
+        #grid-background {
+            display: grid;
+            grid-template-columns: repeat(7, 1fr);
+            grid-template-rows: repeat(7, 1fr);
+            z-index: 1;
+        }
+
+        .cell-bg {
+            border-right: 1px solid var(--grid-border);
+            border-bottom: 1px solid var(--grid-border);
+        }
+        
+        .cell-bg:nth-child(7n) { border-right: none; }
+        .cell-bg:nth-last-child(-n+7) { border-bottom: none; }
+
+        /* SVG layer for Path and Walls */
+        #svg-layer {
+            z-index: 5;
+            pointer-events: none;
+        }
+
+        #path-line {
+            fill: none;
+            stroke: var(--path-color);
+            stroke-width: 24;
+            stroke-linecap: round;
+            stroke-linejoin: round;
+        }
+
+        .wall-line {
+            stroke: var(--wall-color);
+            stroke-width: 10;
+            stroke-linecap: round;
+        }
+
+        /* Nodes / Numbers */
+        #grid-numbers {
+            display: grid;
+            grid-template-columns: repeat(7, 1fr);
+            grid-template-rows: repeat(7, 1fr);
+            z-index: 10;
+            pointer-events: none; /* Let container catch the drag events */
+        }
+
+        .cell-content {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .number-node {
+            width: 50%;
+            height: 50%;
+            border-radius: 50%;
+            background-color: var(--node-bg);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-weight: 700;
+            font-size: 1.25rem;
+            z-index: 10;
+        }
+
+        .start-node {
+            border: 3px solid var(--path-color);
+        }
+
+        /* Overlays (Start & Win) */
+        .overlay {
+            position: absolute;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(26, 34, 34, 0.75);
+            backdrop-filter: blur(8px);
+            -webkit-backdrop-filter: blur(8px);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            z-index: 50;
+            border-radius: 8px;
+            transition: opacity 0.3s;
+        }
+
+        .overlay h1 {
+            margin-bottom: 20px;
+            font-size: 2rem;
+            text-align: center;
+        }
+
+        .overlay button {
+            background: var(--path-color);
+            color: #000;
+            border: none;
+            padding: 12px 24px;
+            font-size: 1.2rem;
+            font-weight: 700;
+            border-radius: 8px;
+            cursor: pointer;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.3);
+            transition: transform 0.1s;
+        }
+
+        .overlay button:active {
+            transform: scale(0.95);
+        }
+
+        .hidden {
+            display: none !important;
+        }
+    </style>
+</head>
+<body>
+
+    <div class="controls-panel">
+        <div class="timer" id="timer">00:00</div>
+        <div class="btn-group">
+            <button onclick="undo()">Undo</button>
+            <button onclick="resetPath()">Reset</button>
+        </div>
+    </div>
+
+    <div id="game-wrapper">
+        <!-- 1. Grid Background (borders) -->
+        <div id="grid-background" class="grid-layer"></div>
+        
+        <!-- 2. Path & Walls Renderer -->
+        <svg id="svg-layer" class="grid-layer" viewBox="0 0 700 700" xmlns="http://www.w3.org/2000/svg">
+            <!-- Walls injected via JS -->
+            <!-- Path Polyline -->
+            <polyline id="path-line" points="" />
+        </svg>
+
+        <!-- 3. Numbered Nodes -->
+        <div id="grid-numbers" class="grid-layer"></div>
+
+        <!-- Start Overlay -->
+        <div id="start-overlay" class="overlay">
+            <h1>Ready?</h1>
+            <button onclick="startGame()">Start Game</button>
+        </div>
+
+        <!-- Win Overlay -->
+        <div id="win-overlay" class="overlay hidden">
+            <h1>Puzzle Solved!</h1>
+            <p id="win-time" style="font-size:1.2rem; margin-bottom: 20px;"></p>
+            <button onclick="restartGame()">Play Again</button>
+        </div>
+    </div>
+
+    <script>
+        /**
+         * --- CORE ENGINE CONFIGURATION ---
+         */
+        const GRID_SIZE = 7;
+        const TOTAL_CELLS = GRID_SIZE * GRID_SIZE;
+        const MAX_NUMBER = 6;
+        
+        // Bitmask Constants for inner walls
+        const UP = 1;
+        const RIGHT = 2;
+        const DOWN = 4;
+        const LEFT = 8;
+
+        /**
+         * --- GAME STATE ---
+         */
+        let grid = [];
+        let path = [];
+        let isDrawing = false;
+        let timerInterval = null;
+        let timeElapsed = 0;
+        let gameState = 'START'; // 'START', 'PLAYING', 'WON'
+        let currentTargetValue = 2; // Seeking chronological sequence
+
+        const wrapper = document.getElementById('game-wrapper');
+        const timerEl = document.getElementById('timer');
+        const pathPolyline = document.getElementById('path-line');
+
+        /**
+         * --- INITIALIZATION & LEVEL GENERATION ---
+         */
+        function initLevel() {
+            grid = [];
+            document.getElementById('grid-background').innerHTML = '';
+            document.getElementById('grid-numbers').innerHTML = '';
+            
+            // Build 7x7 State Matrix
+            for (let y = 0; y < GRID_SIZE; y++) {
+                let row = [];
+                for (let x = 0; x < GRID_SIZE; x++) {
+                    row.push({ x, y, type: 'EMPTY', value: null, stepIndex: -1, barriers: 0 });
+                    
+                    // DOM: Generate background cells
+                    const bgCell = document.createElement('div');
+                    bgCell.className = 'cell-bg';
+                    document.getElementById('grid-background').appendChild(bgCell);
+                    
+                    // DOM: Prepare content overlay slots
+                    const contentCell = document.createElement('div');
+                    contentCell.className = 'cell-content';
+                    contentCell.id = `cell-content-${x}-${y}`;
+                    document.getElementById('grid-numbers').appendChild(contentCell);
+                }
+                grid.push(row);
+            }
+
+            // Map Level Numbers (Based on source image)
+            const numbers = [
+                {x: 0, y: 0, val: 1},
+                {x: 6, y: 0, val: 5},
+                {x: 1, y: 3, val: 4},
+                {x: 5, y: 3, val: 3},
+                {x: 0, y: 6, val: 2},
+                {x: 6, y: 6, val: 6}
+            ];
+
+            numbers.forEach(n => {
+                grid[n.y][n.x].type = 'NUMBERED';
+                grid[n.y][n.x].value = n.val;
+
+                const node = document.createElement('div');
+                node.className = 'number-node';
+                if (n.val === 1) node.classList.add('start-node');
+                node.innerText = n.val;
+                document.getElementById(`cell-content-${n.x}-${n.y}`).appendChild(node);
+            });
+
+            // Map Interior Walls via Bitmask System
+            addWall(4, 2, 'RIGHT'); // Top wall
+            addWall(0, 3, 'RIGHT'); // Mid-left wall
+            addWall(5, 3, 'RIGHT'); // Mid-right wall
+            addWall(2, 5, 'RIGHT'); // Bottom wall
+        }
+
+        // Apply walls symmetrically to adjoining cells and render them cleanly to the SVG layer
+        function addWall(x, y, direction) {
+            const svgLayer = document.getElementById('svg-layer');
+            const line = document.createElementNS("http://www.w3.org/2000/svg", "line");
+            line.setAttribute("class", "wall-line");
+
+            if (direction === 'RIGHT') {
+                grid[y][x].barriers |= RIGHT;
+                grid[y][x+1].barriers |= LEFT;
+                line.setAttribute("x1", (x + 1) * 100);
+                line.setAttribute("y1", y * 100);
+                line.setAttribute("x2", (x + 1) * 100);
+                line.setAttribute("y2", (y + 1) * 100);
+            }
+            svgLayer.insertBefore(line, pathPolyline);
+        }
+
+        /**
+         * --- CONTROLS & TIMING ---
+         */
+        function startGame() {
+            document.getElementById('start-overlay').classList.add('hidden');
+            gameState = 'PLAYING';
+            
+            // Hardcode start on Node 1
+            path = [{x: 0, y: 0}];
+            grid[0][0].stepIndex = 0;
+            renderPath();
+
+            timerInterval = setInterval(() => {
+                timeElapsed++;
+                updateTimerDisplay();
+            }, 1000);
+        }
+
+        function updateTimerDisplay() {
+            const mins = Math.floor(timeElapsed / 60).toString().padStart(2, '0');
+            const secs = (timeElapsed % 60).toString().padStart(2, '0');
+            timerEl.textContent = `${mins}:${secs}`;
+        }
+
+        function undo() {
+            if (gameState !== 'PLAYING' || path.length <= 1) return;
+            const removed = path.pop();
+            const cell = grid[removed.y][removed.x];
+            cell.stepIndex = -1;
+            
+            if (cell.type === 'NUMBERED') currentTargetValue--;
+            renderPath();
+        }
+
+        function resetPath() {
+            if (gameState !== 'PLAYING') return;
+            while (path.length > 1) {
+                const removed = path.pop();
+                grid[removed.y][removed.x].stepIndex = -1;
+            }
+            currentTargetValue = 2;
+            renderPath();
+        }
+
+        function restartGame() {
+            document.getElementById('win-overlay').classList.add('hidden');
+            clearInterval(timerInterval);
+            timeElapsed = 0;
+            updateTimerDisplay();
+            
+            // Re-initialize and force clean sweep to remove old dynamically added SVG wall fragments
+            document.querySelectorAll('.wall-line').forEach(e => e.remove());
+            initLevel();
+            startGame();
+        }
+
+        /**
+         * --- INPUT & TRAVERSAL LOGIC ---
+         */
+        function getCellFromEvent(e) {
+            const rect = wrapper.getBoundingClientRect();
+            if (e.clientX < rect.left || e.clientX > rect.right || 
+                e.clientY < rect.top || e.clientY > rect.bottom) {
+                return null;
+            }
+            const cellW = rect.width / GRID_SIZE;
+            const cellH = rect.height / GRID_SIZE;
+            const x = Math.floor((e.clientX - rect.left) / cellW);
+            const y = Math.floor((e.clientY - rect.top) / cellH);
+            
+            return {
+                x: Math.max(0, Math.min(GRID_SIZE - 1, x)),
+                y: Math.max(0, Math.min(GRID_SIZE - 1, y))
+            };
+        }
+
+        wrapper.addEventListener('pointerdown', (e) => {
+            if (gameState !== 'PLAYING') return;
+            wrapper.setPointerCapture(e.pointerId);
+            
+            const cellPos = getCellFromEvent(e);
+            if (!cellPos) return;
+
+            const lastCell = path[path.length - 1];
+            if (cellPos.x === lastCell.x && cellPos.y === lastCell.y) {
+                isDrawing = true;
+            }
+        });
+
+        window.addEventListener('pointermove', (e) => {
+            if (!isDrawing) return;
+            const cellPos = getCellFromEvent(e);
+            if (!cellPos) return;
+
+            const lastCell = path[path.length - 1];
+            if (cellPos.x === lastCell.x && cellPos.y === lastCell.y) return;
+
+            // Handle Dynamic Erasing / Backtracking
+            if (path.length > 1) {
+                const prevCell = path[path.length - 2];
+                if (cellPos.x === prevCell.x && cellPos.y === prevCell.y) {
+                    undo();
+                    return;
+                }
+            }
+            tryTraverse(cellPos.x, cellPos.y);
+        });
+
+        window.addEventListener('pointerup', () => {
+            isDrawing = false;
+        });
+
+        function tryTraverse(x, y) {
+            const lastCell = path[path.length - 1];
+            const dx = x - lastCell.x;
+            const dy = y - lastCell.y;
+            
+            // 1. Cardinal movement ban check
+            if (Math.abs(dx) + Math.abs(dy) !== 1) return; 
+
+            // 2. Barrier collision check
+            let blocked = false;
+            const currentCellState = grid[lastCell.y][lastCell.x];
+            if (dx === 1 && (currentCellState.barriers & RIGHT)) blocked = true;
+            if (dx === -1 && (currentCellState.barriers & LEFT)) blocked = true;
+            if (dy === 1 && (currentCellState.barriers & DOWN)) blocked = true;
+            if (dy === -1 && (currentCellState.barriers & UP)) blocked = true;
+            
+            if (blocked) return;
+
+            // 3. Self-intersection ban check
+            if (grid[y][x].stepIndex !== -1) return;
+
+            // 4. Sequence gating check
+            const targetCell = grid[y][x];
+            if (targetCell.type === 'NUMBERED') {
+                if (targetCell.value !== currentTargetValue) return; // Disallow crossing out of order
+            }
+
+            // Add successfully to path stack
+            targetCell.stepIndex = path.length;
+            path.push({x, y});
+            
+            if (targetCell.type === 'NUMBERED') {
+                currentTargetValue++;
+            }
+
+            renderPath();
+            checkWinState(targetCell);
+        }
+
+        /**
+         * --- RENDERING & WIN STATE ---
+         */
+        function renderPath() {
+            // Converts array indices to SVG center-point coordinates
+            const pointsString = path.map(p => `${p.x * 100 + 50},${p.y * 100 + 50}`).join(' ');
+            pathPolyline.setAttribute('points', pointsString);
+        }
+
+        function checkWinState(latestCell) {
+            if (latestCell.type === 'NUMBERED' && latestCell.value === MAX_NUMBER) {
+                if (path.length === TOTAL_CELLS) {
+                    // Win Condition Met!
+                    gameState = 'WON';
+                    clearInterval(timerInterval);
+                    document.getElementById('win-time').innerText = `Your Time: ${timerEl.textContent}`;
+                    document.getElementById('win-overlay').classList.remove('hidden');
+                }
+            }
+        }
+
+        // Kickoff App
+        initLevel();
+    </script>
+</body>
+</html>
